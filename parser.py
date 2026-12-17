@@ -5,7 +5,7 @@ import json
 import time
 from datetime import datetime, timezone, timedelta
 
-EPG_URL = 'https://iptvx.one'
+EPG_URL = 'https://iptvx.one' + '/epg/epg.xml.gz'
 
 MY_CHANNELS = {
     'первый канал', 'россия 1', 'россия культура', 'россия 24', 'нтв', 'пятый канал',
