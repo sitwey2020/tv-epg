@@ -3,29 +3,35 @@ import gzip
 import xml.etree.ElementTree as ET
 import json
 import time
+import re
 from datetime import datetime, timezone, timedelta
 
 EPG_URL = 'https://iptvx.one' + '/epg/epg.xml.gz'
 
-MY_CHANNELS = {
-    'первый канал', 'первый', 'россия 1', 'россия-1', 'ртр-планета', 'планета ртр', 'россия ртр',
-    'россия культура', 'россия к', 'россия 24', 'россия-24', 'нтв', 'пятый канал', '5 канал',
-    'твц', 'тв центр', 'тв-центр', 'спас', 'домашний', 'звезда', 'мир', 'мир 24',
-    'пятница', 'пятница!', 'рен тв', 'рен-тв', 'тв 3', 'тв-3', 'тнт', 'стс', 'стс love',
-    'тнт4', 'тнт 4', 'суббота', 'суббота!', 'ю', 'че', 'че!', '2х2', 'муз-тв', 'муз тв',
-    'ru tv', 'ru.tv', 'отр', 'москва 24', 'санкт-петербург', 'дом кино', 'дом кино премиум',
-    'известия', 'солнце', 'карусель', 'мульт', 'мультиландия', 'детский мир', 'ani', 'ti-ji', 'tiji',
-    'матч тв', 'матч!', 'матч премьер', 'матч! премьер', 'матч страна', 'матч арена', 'матч игра',
-    'кхл', 'кхл prime', 'евроспорт 1', 'viasat sport', 'бокс тв', 'удар',
-    'загородный', 'загородная жизнь', 'охотник и рыболов', 'охота и рыбалка', 'диалоги о рыбалке',
-    'discovery', 'discovery channel', 'national geographic', 'nat geo wild', 'animal planet',
-    'моя планета', 'наука', 'наука 2.0', 'история', '365 дней тв', 'телепутешествия', 'живая планета',
-    'кинопремьера', 'кинохит', 'киносемья', 'киносвидание', 'кинокомедия', 'киномикс',
-    'мужское кино', 'родное кино', 'наше новое кино', 'русский роман', 'русский бестселлер',
-    'русский детектив', 'мосфильм. золотая коллекция', 'победа', 'иллюзион+', 'еврокино',
-    'тнт music', 'bridge tv', 'bridge tv hits', 'bridge tv русский хит', 'жара', 'шансон тв',
-    'рбк', 'соловьев live', 'вместе-рф', 'белрос', 'тнв-планета', 'настоящее время'
+# Регулярное выражение для поиска кириллицы (автоматически захватывает все российские и региональные каналы)
+CYRILLIC_RE = re.compile(r'[а-яА-ЯёЁ]')
+
+# Дополнительные англоязычные названия каналов, вещающих на русском языке в РФ
+EXTRA_CHANNELS = {
+    'discovery', 'discovery channel', 'national geographic', 'nat geo wild',
+    'animal planet', 'tlc', 'viasat sport', 'viasat history', 'viasat nature',
+    'viasat explore', 'tv1000', 'tv1000 action', 'tv1000 русское кино',
+    'ru tv', 'ru.tv', 'bridge tv', 'bridge tv hits', 'bridge tv русский хит',
+    'bridge tv classic', 'tnt music', 'ani', 'tiji', 'ti-ji', 'cartoon network',
+    'nickelodeon', 'nick jr', 'disney', 'paramount comedy', 'fox', 'fox life',
+    'sony sci-fi', 'sony channel', 'eurosport 1', 'eurosport 2', 'rtg tv',
+    'ocean-tv', 'hd life', 'epic media', 'kaloopy', 'hhq', 'viva',
+    'music box gold', 'music box russia', 'fon music', 'apple tv'
 }
+
+def is_russian_channel(name, lang=''):
+    if lang and lang.lower().startswith('ru'):
+        return True
+    if CYRILLIC_RE.search(name):
+        return True
+    if name in EXTRA_CHANNELS:
+        return True
+    return False
 
 def parse_xmltv_time(time_str):
     parts = time_str.strip().split(' ')
@@ -43,7 +49,7 @@ def parse_xmltv_time(time_str):
 def main():
     print('Скачиваем EPG...')
     req = urllib.request.Request(EPG_URL, headers={'User-Agent': 'Mozilla/5.0'})
-    with urllib.request.urlopen(req, timeout=60) as response:
+    with urllib.request.urlopen(req, timeout=90) as response:
         gz_data = response.read()
 
     print('Распаковываем XML...')
@@ -58,13 +64,14 @@ def main():
         for disp in channel.findall('display-name'):
             if disp.text:
                 clean_name = disp.text.strip().lower()
-                if clean_name in MY_CHANNELS:
-                    channel_map[ch_id] = clean_name
+                lang = disp.get('lang', '')
+                if is_russian_channel(clean_name, lang):
+                    channel_map.setdefault(ch_id, []).append(clean_name)
                     result.setdefault(clean_name, [])
 
     now = int(time.time())
-    min_time = now - 14400
-    max_time = now + 86400
+    min_time = now - 14400   # -4 часа
+    max_time = now + 86400   # +24 часа
 
     for prog in root.findall('programme'):
         ch_id = prog.get('channel')
@@ -74,17 +81,20 @@ def main():
             if stop >= min_time and start <= max_time:
                 title_el = prog.find('title')
                 title = title_el.text.strip() if (title_el is not None and title_el.text) else ''
-                site_name = channel_map[ch_id]
-                result[site_name].append({
-                    'start': start,
-                    'stop': stop,
-                    'title': title
-                })
+                for site_name in channel_map[ch_id]:
+                    result[site_name].append({
+                        'start': start,
+                        'stop': stop,
+                        'title': title
+                    })
+
+    # Удаляем каналы без передач, чтобы не раздувать размер файла
+    result = {k: v for k, v in result.items() if v}
 
     with open('epg_today.json', 'w', encoding='utf-8') as f:
-        json.dump(result, f, ensure_ascii=False)
+        json.dump(result, f, ensure_ascii=False, separators=(',', ':'))
 
-    print(f'Готово! Сохранено каналов: {len(result)}')
+    print(f'Готово! Сохранено русскоязычных и региональных каналов: {len(result)}')
 
 if __name__ == '__main__':
     main()
