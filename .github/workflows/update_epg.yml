@@ -1,9 +1,9 @@
-name: Update TV EPG
+name: Update EPG
 
 on:
   schedule:
-    - cron: '0 */6 * * *' # Запуск каждые 6 часов
-  workflow_dispatch:      # Кнопка для ручного запуска в любой момент
+    - cron: '0 */3 * * *'  # Запуск каждые 3 часа (в 00:00, 03:00, 06:00, 09:00, 12:00 UTC и т.д.)
+  workflow_dispatch:        # Добавляет кнопку ручного запуска во вкладке Actions
 
 permissions:
   contents: write
@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -23,10 +23,9 @@ jobs:
       - name: Run EPG parser
         run: python parser.py
 
-      - name: Commit and push JSON
+      - name: Commit and push updated JSON
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@https://github.com"
+          git config --local user.email "github-actions[bot]@https://github.com"
+          git config --local user.name "github-actions[bot]"
           git add epg_today.json
-          git commit -m "Update EPG data" || exit 0
-          git push
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Обновить данные EPG" && git push)
