@@ -6,7 +6,10 @@ import time
 import re
 from datetime import datetime, timezone, timedelta
 
-EPG_URL = 'https://epgx.net/epg.xml.gz'
+EPG_URLS = [
+    'https://epgx.net/epg.xml.gz',
+    'https://teleguide.info/download/old/xmltv.xml.gz',
+]
 
 CYRILLIC_RE = re.compile(r'[а-яА-ЯёЁ]')
 
@@ -49,15 +52,39 @@ def parse_xmltv_time(time_str):
         dt = dt.replace(tzinfo=timezone.utc)
     return int(dt.timestamp())
 
-def main():
-    print('Скачиваем EPG...')
-    req = urllib.request.Request(EPG_URL, headers={'User-Agent': 'Mozilla/5.0'})
+def fetch_and_parse_xml(url):
+    print(f'Пробуем скачать EPG: {url}')
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
     with urllib.request.urlopen(req, timeout=90) as response:
-        gz_data = response.read()
+        raw_data = response.read()
 
-    print('Распаковываем XML...')
-    xml_data = gzip.decompress(gz_data)
-    root = ET.fromstring(xml_data)
+    if raw_data.startswith(b'\x1f\x8b'):
+        print('Распаковываем Gzip-архив...')
+        xml_data = gzip.decompress(raw_data)
+    elif raw_data.lstrip().startswith(b'<?xml'):
+        print('Получен несжатый XML...')
+        xml_data = raw_data
+    else:
+        preview = raw_data[:120].decode('utf-8', errors='replace').replace('\n', ' ')
+        raise ValueError(f'Сервер вернул не XML/Gzip (начало ответа: {preview!r})')
+
+    return ET.fromstring(xml_data)
+
+def main():
+    root = None
+    last_error = None
+
+    for url in EPG_URLS:
+        try:
+            root = fetch_and_parse_xml(url)
+            print(f'Успешно загружен источник: {url}')
+            break
+        except Exception as e:
+            print(f'Ошибка при загрузке {url}: {e}')
+            last_error = e
+
+    if root is None:
+        raise RuntimeError(f'Не удалось загрузить EPG ни из одного источника. Последняя ошибка: {last_error}')
 
     # Привязываем каждое имя только к первому найденному ch_id, чтобы не смешивать часовые пояса (+0 и +2)
     name_to_chid = {}
@@ -101,6 +128,9 @@ def main():
         if v:
             v.sort(key=lambda x: x['start'])
             clean_result[k] = v
+
+    if not clean_result:
+        raise RuntimeError('Список расписания оказался пустым после парсинга.')
 
     with open('epg_today.json', 'w', encoding='utf-8') as f:
         json.dump(clean_result, f, ensure_ascii=False, separators=(',', ':'))
