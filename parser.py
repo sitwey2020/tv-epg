@@ -6,7 +6,7 @@ import time
 import re
 from datetime import datetime, timezone, timedelta
 
-EPG_URL = 'https://iptvx.one'
+EPG_URL = 'https://epgx.net/epg.xml.gz'
 
 CYRILLIC_RE = re.compile(r'[а-яА-ЯёЁ]')
 
